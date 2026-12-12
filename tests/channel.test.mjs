@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChannelIndicator, isDesktopTool, PROGRAM_TOOL, OPERATION_TOOL } from '../lib/channel.mjs';
+import { ChannelIndicator, isDesktopTool, PROGRAM_TOOL, OPERATION_TOOL, lookupService } from '../lib/channel.mjs';
 import { GoalStore } from '../lib/goal.mjs';
 
 /**
@@ -250,4 +250,31 @@ test('Escape without a session that holds the desktop cancels nothing', () => {
   const { indicator } = indicatorFor(host);
   assert.equal(indicator.requestStop(), false);
   assert.equal(host.calls.length, 0);
+});
+
+// --- Service lookup -------------------------------------------------------------
+
+test('a service lookup survives a context that throws on undeclared properties', () => {
+  // Cordis throws when a plugin reads a property it did not declare in
+  // inject. That is exactly what happened to `ctx.locale` on the desktop
+  // host: the plugin failed to mount with "cannot get property locale
+  // without inject". The lookup must treat it as "the host has no such
+  // service", not as a crash.
+  const ctx = new Proxy({ get: () => undefined }, {
+    get(target, property) {
+      if (property === 'get') return target.get;
+      throw new Error(`cannot get property "${String(property)}" without inject`);
+    },
+  });
+  assert.equal(lookupService(ctx, 'locale'), null);
+});
+
+test('a service lookup prefers ctx.get and falls back to the property', () => {
+  const viaGet = { get: () => ({ via: 'get' }) };
+  assert.deepEqual(lookupService(viaGet, 'locale'), { via: 'get' });
+
+  const viaProperty = { get: () => undefined, locale: { via: 'property' } };
+  assert.deepEqual(lookupService(viaProperty, 'locale'), { via: 'property' });
+
+  assert.equal(lookupService(null, 'locale'), null);
 });
