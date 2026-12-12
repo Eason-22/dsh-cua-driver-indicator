@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import {
   OFFICIAL_TOOL_PREFIX,
@@ -20,10 +19,15 @@ import {
   installProvider,
   isProviderVerified,
   isVersionRange,
+  locateOfficialPackageDir,
   mapInstallOutcome,
+  mergeReleaseAgeExclude,
   needsUserAction,
+  needsVersionAlign,
   readHostVersion,
+  readInstalledVersion,
   readOfficialPackageVersion,
+  readOfficialRows,
   restartProvider,
 } from '../lib/provider.mjs';
 
@@ -157,6 +161,62 @@ test('the version readings say "unknown" instead of guessing', () => {
   assert.equal(readOfficialPackageVersion([]), UNKNOWN_VERSION);
   assert.equal(readHostVersion(null), UNKNOWN_VERSION);
   assert.equal(readHostVersion([]), UNKNOWN_VERSION);
+});
+
+test('the installed version is read from the manifest of the installed package', () => {
+  const version = readInstalledVersion('/tmp/official', (file) => {
+    assert.equal(file, '/tmp/official/package.json');
+    return JSON.stringify({ name: '@deepseek-ai/dsh-computer-use', version: '0.2.2-rc.3' });
+  });
+  assert.equal(version, '0.2.2-rc.3');
+});
+
+test('an unreadable manifest is "unknown", never a guess', () => {
+  assert.equal(readInstalledVersion('', () => '{}'), UNKNOWN_VERSION);
+  assert.equal(readInstalledVersion('   ', () => '{}'), UNKNOWN_VERSION);
+  assert.equal(readInstalledVersion('/tmp/official', () => {
+    throw new Error('the directory is gone');
+  }), UNKNOWN_VERSION);
+  assert.equal(readInstalledVersion('/tmp/official', () => 'not json at all'), UNKNOWN_VERSION);
+  assert.equal(readInstalledVersion('/tmp/official', () => JSON.stringify({ name: 'x' })), UNKNOWN_VERSION);
+});
+
+test('the official rows carry the directory the package was installed into', () => {
+  const rows = readOfficialRows([
+    { ...REGISTRY_ROW, packageDir: '/tmp/registry' },
+    { ...NATIVE_ROW, packageDir: '/tmp/native' },
+  ]);
+  assert.equal(rows.known, true);
+  assert.equal(rows.rows.length, 2);
+  assert.deepEqual(rows.rows.map((row) => row.packageDir).sort(), ['/tmp/native', '/tmp/registry']);
+});
+
+test('the version alignment is asked for only on a real drift', () => {
+  assert.equal(needsVersionAlign({
+    installed: true,
+    hostVersion: '0.2.2-rc.5',
+    installedVersion: '0.2.2-rc.3',
+  }), true);
+  assert.equal(needsVersionAlign({
+    installed: true,
+    hostVersion: '0.2.2-rc.5',
+    installedVersion: '0.2.2-rc.5',
+  }), false);
+  assert.equal(needsVersionAlign({
+    installed: false,
+    hostVersion: '0.2.2-rc.5',
+    installedVersion: '0.2.2-rc.3',
+  }), false);
+  assert.equal(needsVersionAlign({
+    installed: true,
+    hostVersion: UNKNOWN_VERSION,
+    installedVersion: '0.2.2-rc.3',
+  }), false);
+  assert.equal(needsVersionAlign({
+    installed: true,
+    hostVersion: '0.2.2-rc.5',
+    installedVersion: UNKNOWN_VERSION,
+  }), false);
 });
 
 test('the official packages are the two rows of the computer-control channel', () => {
@@ -371,65 +431,12 @@ test('the provider bundle is not part of this package', () => {
   assert.ok(manifest.exports['./client'] === './client.js', 'the client half must be exported');
 });
 
-test('the panel asks the host for a route the desktop app can reach', () => {
+test('the blocking overlay is gone for good', () => {
   const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const match = /const ROUTE = '([^']+)'/u.exec(client);
-  assert.ok(match !== null, 'the panel must have one route constant');
-  const route = match[1];
-  // A leading slash would resolve against the app scheme: under
-  // dsh-app://app/ it becomes dsh-app://__dsh_cua_indicator/provider, which
-  // is outside the /api/ area the host exposes plugin routes in - every
-  // fetch would fail and the popup would never appear.
-  assert.ok(!route.startsWith('/'), `the route must not start with a slash (got "${route}"): a leading slash resolves to dsh-app://__dsh_cua_indicator/provider, outside the /api/ allow area`);
-  assert.ok(route.startsWith('api/'), `the route must be relative to the app root and start with api/ (got "${route}")`);
-  assert.ok(route.includes('__dsh_cua_indicator/provider'), `the route must address the provider route (got "${route}")`);
-  assert.equal(route, 'api/__dsh_cua_indicator/provider');
-});
-
-test('the read and the write go through that one route', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const fetches = client.match(/fetch\(ROUTE/g) ?? [];
-  assert.equal(fetches.length, 2, 'the GET and the POST must both use the ROUTE constant');
-  // No other spelling of the route may sneak in.
-  assert.ok(!client.includes("'/__dsh_cua_indicator/provider'"), 'the absolute path must be gone');
-  assert.ok(!client.includes('"/__dsh_cua_indicator/provider"'), 'the absolute path must be gone');
-});
-
-test('a failed call to the host leaves a trace', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  assert.match(client, /console\.warn/u);
-  // The trace has to name the route and the failure, or it says nothing.
-  assert.match(client, /warnRoute\('reading the provider state failed'/u);
-  assert.match(client, /warnRoute\('the action "/u);
-  const warn = /console\.warn\('\[dsh-cua-driver-indicator\][^\n]*ROUTE/u.exec(client);
-  assert.ok(warn !== null, 'the warning must contain the route');
-});
-
-test('the panel is registered in the overlay slot and stays quiet when the channel is there', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  // The panel lives in the shell's overlay layer.
-  assert.match(client, /ctx\.slots\.inject\('shell\.overlay'/u);
-  // A working channel must not be nagged: the panel draws nothing at all.
-  assert.match(client, /if \(state\.status === STATUS\.AVAILABLE\) return null/u);
-  // The temporary diagnostic badge is gone: no switch, no marker, no wording.
-  assert.ok(!/\bconst DIAG\b/u.test(client), 'the DIAG switch must be gone');
-  assert.ok(!client.includes('DIAG_STYLE'), 'the badge style must be gone');
-  assert.ok(!client.includes('cua-indicator client loaded'), 'the badge wording must be gone');
-});
-
-test('the host route and the client route are the same path', () => {
-  const host = readFileSync(path.join(root, 'lib/index.js'), 'utf8');
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const hostPath = /const PROVIDER_ROUTE_PATH = '([^']+)'/u.exec(host);
-  assert.ok(hostPath !== null, 'the host route constant must exist');
-  assert.ok(hostPath[1].startsWith('/api/'), `the host route must live under /api/ (got "${hostPath[1]}")`);
-  const clientPath = /const ROUTE = '([^']+)'/u.exec(client);
-  assert.ok(clientPath !== null, 'the client route constant must exist');
-  assert.equal(
-    hostPath[1].replace(/^\//u, ''),
-    clientPath[1],
-    'the host path without its leading slash must equal the client path',
-  );
+  for (const gone of ['aria-modal', 'shell.overlay', 'ProviderPanel', 'OVERLAY_STYLE', 'CARD_STYLE', '本插件需要官方的', '去设置页启用', '暂不安装', 'fetch(ROUTE']) {
+    assert.ok(!client.includes(gone), `client.js must no longer carry ${gone}`);
+  }
+  assert.match(client, /inject:\s*\[\]/u, 'the client half must ask for no service');
 });
 
 test('the route waits for the web server instead of taking it at mount time', () => {
@@ -448,32 +455,21 @@ test('the route waits for the web server instead of taking it at mount time', ()
   assert.match(gate, /the official-channel route is registered/u);
 });
 
-test('the panel asks the user and says what happens without the channel', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  assert.match(client, /本插件需要官方的「电脑控制」插件才能工作/);
-  assert.match(client, /安装官方电脑控制插件/);
-  assert.match(client, /暂不安装/);
-  assert.match(client, /已跳过。本插件当前不可用，下次启动会再提醒一次。/);
-  assert.match(client, /去设置页启用/);
-  assert.match(client, /立即重启/);
-  assert.match(client, /shell\.overlay/);
-});
-
-test('the missing card carries the confirmed wording word for word', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const match = /missing:\s*\{([\s\S]*?)\n\s{4}\},/u.exec(client);
-  assert.ok(match !== null, 'the missing card must exist');
-  const card = match[1];
-  // The title.
-  assert.ok(card.includes('本插件需要官方的「电脑控制」插件才能工作'));
-  // The three sentences of the body.
-  assert.ok(card.includes('检测到你还没安装（或没有启用）DSH 官方的电脑控制插件。'));
-  assert.ok(card.includes('本插件只是它的「显示器」——屏幕上的横幅、按 Esc 中断，全靠它来驱动电脑。它不在，本插件就完全用不了：不是功能少一点，而是没有任何东西可显示。'));
-  assert.ok(card.includes('装好之后要重启一次 DSH 才会生效。'));
-  // The two buttons and the answer to "暂不安装".
-  assert.ok(card.includes('安装官方电脑控制插件'));
-  assert.ok(card.includes('暂不安装'));
-  assert.ok(card.includes('已跳过。本插件当前不可用，下次启动会再提醒一次。'));
+test('the version alignment runs even when the provider check is switched off', () => {
+  const host = readFileSync(path.join(root, 'lib/index.js'), 'utf8');
+  const region = /if \(providerSettings\.enabled\) \{([\s\S]*?)\n {2}\}\n/u.exec(host);
+  assert.ok(region !== null, 'the provider gate must exist');
+  const gate = region[1];
+  // The self-heal must NOT sit behind the gate: with `providerCheckEnabled:
+  // false` the gate never opens, so a host upgrade would leave the two
+  // official packages on the old version forever.
+  assert.ok(!gate.includes('alignOfficialVersions'), 'the version alignment must not be gated by providerCheckEnabled');
+  // It is still called - just outside the gate, after it.
+  assert.match(host, /if \(needsVersionAlign\(state\)\) \{\s*alignOfficialVersions\(state\);/u, 'the version alignment must still be called');
+  assert.ok(
+    host.lastIndexOf('alignOfficialVersions(state)') > region.index + region[0].length,
+    'the version alignment must run after the provider gate, not inside it',
+  );
 });
 
 test('one official row is not an installed channel', () => {
@@ -526,19 +522,6 @@ test('an install answer the host never described is not a success', async () => 
   const restartRequired = mapInstallOutcome({ application: 'restart-required', stage: 'install', target: 'x' });
   assert.equal(restartRequired.ok, true);
   assert.equal(restartRequired.needRestart, true);
-});
-
-test('the missing card says all three things the user has to know', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const match = /missing:\s*\{([\s\S]*?)\n\s{4}\},/u.exec(client);
-  assert.ok(match !== null, 'the missing card must exist');
-  const card = match[1];
-  // 1) what is missing
-  assert.match(card, /检测到你还没安装（或没有启用）DSH 官方的电脑控制插件。/u);
-  // 2) what happens without it
-  assert.match(card, /本插件就完全用不了/u);
-  // 3) that installing alone is not enough - the host has to be restarted
-  assert.ok(card.includes('装好之后要重启一次 DSH 才会生效。'), 'the missing card must say that a restart is needed');
 });
 
 test('an install the host overrode is its own answer, not a generic failure', () => {
@@ -636,173 +619,112 @@ test('an overridden install that is also not verified falls back to not-verified
   assert.ok(!outcome.message.includes('已经装上了'));
 });
 
-test('the panel does not say "已经装上了" for a half install', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const handler = /const onInstall = async \(\) => \{([\s\S]*?)\n\s{8}\}/u.exec(client);
-  assert.ok(handler !== null, 'the install handler must exist');
-  const body = handler[1];
-  // The success wording is behind the verification check.
-  assert.match(body, /answer\.verified !== false/u);
-  // The two wordings are two different dictionary entries now.
-  assert.match(body, /t\('install\.done'\)/u);
-  assert.match(body, /t\('install\.partial'\)/u);
-  const guardIndex = body.indexOf('answer.verified !== false');
-  const successIndex = body.indexOf("t('install.done')");
-  const partialIndex = body.indexOf("t('install.partial')");
-  assert.ok(guardIndex !== -1 && successIndex !== -1 && partialIndex !== -1);
-  assert.ok(guardIndex < successIndex, 'the verification check comes before the success wording');
-  // The wording itself: the success one says it is installed, the half one does not.
-  const zh = JSON.parse(readFileSync(path.join(root, 'locale/zh.json'), 'utf8'));
-  assert.ok(zh.install.done.startsWith('已经装上了'), 'the installed wording says so');
-  assert.equal(zh.install.partial, '装上了，但两行官方插件还没都到位，重启后再看。');
-  assert.ok(!zh.install.partial.includes('已经装上了'), 'a half install must not claim it worked');
+test('locateOfficialPackageDir: the profile that holds this plugin wins', () => {
+  const existing = new Set([
+    'C:/Users/me/.dsh/profiles/desktop/node_modules/dsh-cua-driver-indicator',
+    'C:/Users/me/.dsh/profiles/desktop/node_modules/@deepseek-ai/dsh-computer-use',
+  ]);
+  const found = locateOfficialPackageDir({
+    selfDir: 'C:/Users/me/.dsh/profiles/desktop/node_modules/dsh-cua-driver-indicator',
+    packageName: '@deepseek-ai/dsh-computer-use',
+    dirname: path.dirname,
+    join: path.join,
+    resolveDir: (candidate) => (existing.has(candidate.replace(/\\/gu, '/')) ? candidate : ''),
+    listProfiles: () => ['C:/Users/me/.dsh/profiles/web'],
+  });
+  assert.equal(found.replace(/\\/gu, '/'), 'C:/Users/me/.dsh/profiles/desktop/node_modules/@deepseek-ai/dsh-computer-use');
 });
 
-test('the panel and the install answer say the same thing about the restart', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  assert.ok(client.includes(RESTART_HINT), 'the panel must use the shared restart wording');
-  const outcome = mapInstallOutcome({ application: 'restart-required', stage: 'install', target: 'x' });
-  assert.ok(outcome.message.includes(RESTART_HINT), 'the install answer must use the shared restart wording');
-  assert.match(client, new RegExp(RESTART_HINT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+test('locateOfficialPackageDir: every profile is tried when the own path misses', () => {
+  const existing = new Set([
+    'C:/Users/me/.dsh/profiles/web/node_modules/@deepseek-ai/dsh-computer-use',
+  ]);
+  const found = locateOfficialPackageDir({
+    selfDir: 'C:/Users/me/.dsh/profiles/desktop/node_modules/dsh-cua-driver-indicator',
+    packageName: '@deepseek-ai/dsh-computer-use',
+    dirname: path.dirname,
+    join: path.join,
+    resolveDir: (candidate) => (existing.has(candidate.replace(/\\/gu, '/')) ? candidate : ''),
+    listProfiles: () => ['C:/Users/me/.dsh/profiles/desktop', 'C:/Users/me/.dsh/profiles/web'],
+  });
+  assert.equal(found.replace(/\\/gu, '/'), 'C:/Users/me/.dsh/profiles/web/node_modules/@deepseek-ai/dsh-computer-use');
 });
 
-/* ------------------------------------------------------------------ *
- * The two languages of the panel.
- * ------------------------------------------------------------------ */
-
-/** Every leaf of a dictionary, as 'path -> text'. */
-function leaves(value, prefix = '', out = new Map()) {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => leaves(item, prefix + '.' + index, out));
-    return out;
-  }
-  if (value !== null && typeof value === 'object') {
-    for (const [key, item] of Object.entries(value)) {
-      leaves(item, prefix ? prefix + '.' + key : key, out);
-    }
-    return out;
-  }
-  out.set(prefix, value);
-  return out;
-}
-
-/** The dictionary of the client, read out of its source. */
-function clientDictionary(name) {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const block = new RegExp(`const ${name} = \\{([\\s\\S]*?)\\n {2}\\}\\n`, 'u').exec(client);
-  assert.ok(block !== null, `the ${name} dictionary must exist in client.js`);
-  // The Chinese dictionary mentions the shared restart wording.
-  return new Function('RESTART_HINT', `return {${block[1]}}`)(RESTART_HINT);
-}
-
-/** The client, evaluated in a sandbox: no DOM, no network, no real host. */
-function loadClient({ language = 'zh-CN', locale = null } = {}) {
-  const source = readFileSync(path.join(root, 'client.js'), 'utf8');
-  const sandbox = {
-    console,
-    navigator: language === null ? {} : { language },
-    window: { __ModuleLoader__: { load: (module) => { sandbox.__module = module; } } },
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(source, sandbox);
-  return sandbox;
-}
-
-/** The host context the client is applied to. */
-function fakeContext(locale) {
-  return {
-    slots: { inject: (name, fn) => fn(), register: () => {} },
-    locale,
-  };
-}
-
-const REACT_STUB = {
-  createElement: (type, props, ...children) => ({ type, props, children }),
-  useState: (value) => [value, () => {}],
-  useEffect: () => undefined,
-  useCallback: (fn) => fn,
-};
-
-test('the Chinese and the English wording have exactly the same keys', () => {
-  const zh = JSON.parse(readFileSync(path.join(root, 'locale/zh.json'), 'utf8'));
-  const en = JSON.parse(readFileSync(path.join(root, 'locale/en.json'), 'utf8'));
-  const zhKeys = [...leaves(zh).keys()].sort();
-  const enKeys = [...leaves(en).keys()].sort();
-  assert.deepEqual(zhKeys, enKeys, 'no wording may be translated in one language only');
-  assert.ok(zhKeys.length > 20, 'the panel has a real amount of wording');
-  // Every English text is really English (the Chinese one is not a copy).
-  for (const [key, text] of leaves(en)) {
-    assert.ok(!/[一-鿿]/u.test(text), `the English wording of ${key} must not be Chinese`);
-  }
+test('locateOfficialPackageDir: nothing found is the empty string, never a guess', () => {
+  const found = locateOfficialPackageDir({
+    selfDir: 'C:/Users/me/.dsh/profiles/desktop/node_modules/dsh-cua-driver-indicator',
+    packageName: '@deepseek-ai/dsh-computer-use',
+    dirname: path.dirname,
+    join: path.join,
+    resolveDir: () => '',
+    listProfiles: () => {
+      throw new Error('no profiles directory');
+    },
+  });
+  assert.equal(found, '');
 });
 
-test('the locale files are the mirror of the dictionaries in the client', () => {
-  const zhJson = JSON.parse(readFileSync(path.join(root, 'locale/zh.json'), 'utf8'));
-  const enJson = JSON.parse(readFileSync(path.join(root, 'locale/en.json'), 'utf8'));
-  const zh = leaves(clientDictionary('ZH'));
-  const en = leaves(clientDictionary('EN'));
-  assert.deepEqual([...zh.keys()].sort(), [...zhJson && leaves(zhJson).keys()].sort(), 'the Chinese dictionary and locale/zh.json must agree');
-  for (const [key, text] of leaves(zhJson)) {
-    assert.equal(zh.get(key), text, `locale/zh.json must carry the same Chinese wording for ${key}`);
-  }
-  for (const [key, text] of leaves(enJson)) {
-    assert.equal(en.get(key), text, `locale/en.json must carry the same English wording for ${key}`);
-  }
-});
-
-test('the panel speaks the language of the user', () => {
-  const zh = loadClient({ language: 'zh-CN' });
+test('locateOfficialPackageDir: a missing dependency answers empty instead of throwing', () => {
+  assert.equal(locateOfficialPackageDir({}), '');
   assert.equal(
-    zh.__dshCuaDriverIndicatorClient.t('missing.title'),
-    '本插件需要官方的「电脑控制」插件才能工作',
-  );
-  const en = loadClient({ language: 'en-US' });
-  assert.equal(
-    en.__dshCuaDriverIndicatorClient.t('missing.title'),
-    "This plugin needs DSH's official computer-control plugin to work",
-  );
-  assert.equal(en.__dshCuaDriverIndicatorClient.t('missing.install'), 'Install the official computer-control plugin');
-});
-
-test('without any language the panel stays Chinese, exactly as before', () => {
-  const blind = loadClient({ language: null });
-  assert.equal(blind.__dshCuaDriverIndicatorClient.currentLanguage(), 'zh');
-  assert.equal(
-    blind.__dshCuaDriverIndicatorClient.t('missing.title'),
-    '本插件需要官方的「电脑控制」插件才能工作',
+    locateOfficialPackageDir({ selfDir: 'C:/x', packageName: '@deepseek-ai/dsh-computer-use' }),
+    '',
   );
 });
 
-test('the host locale service decides, and it is read at call time', () => {
-  const client = loadClient({ language: 'zh-CN' });
-  const api = client.__dshCuaDriverIndicatorClient;
-  // The host says English while the browser says Chinese: the host wins.
-  const module = client.__module.factory(() => REACT_STUB);
-  module.apply(fakeContext({ getLocale: () => ({ locale: 'en' }) }));
-  assert.equal(api.currentLanguage(), 'en');
-  assert.equal(api.t('missing.install'), 'Install the official computer-control plugin');
-  // The service is read again at every call, so a switch is followed at once.
-  let locale = 'en';
-  module.apply(fakeContext({ getLocale: () => ({ locale }) }));
-  locale = 'zh';
-  assert.equal(api.currentLanguage(), 'zh');
-  assert.equal(api.t('missing.install'), '安装官方电脑控制插件');
+test('mergeReleaseAgeExclude: the host version is added to the existing entry', () => {
+  const before = [
+    'packages:',
+    '  - .',
+    'minimumReleaseAgeExclude:',
+    "  - '@deepseek-ai/cosmokit@1.9.0'",
+    "  - '@deepseek-ai/dsh-computer-use@0.2.2-rc.1 || 0.2.2-rc.3'",
+    "  - '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1 || 0.2.2-rc.3'",
+    '',
+  ].join('\n');
+  const merged = mergeReleaseAgeExclude(before, OFFICIAL_PACKAGES, '0.2.2-rc.6');
+  assert.equal(merged.changed, true);
+  assert.ok(merged.text.includes("'@deepseek-ai/dsh-computer-use@0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.6'"));
+  assert.ok(
+    merged.text.includes(
+      "'@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.1 || 0.2.2-rc.3 || 0.2.2-rc.6'",
+    ),
+  );
+  // Every unrelated line survives untouched.
+  assert.ok(merged.text.includes("  - '@deepseek-ai/cosmokit@1.9.0'"));
+  assert.ok(merged.text.startsWith('packages:\n  - .\nminimumReleaseAgeExclude:\n'));
 });
 
-test('a wording that does not exist falls back to a text, never to a key', () => {
-  const en = loadClient({ language: 'en-US' });
-  const text = en.__dshCuaDriverIndicatorClient.t('nothing.here');
-  assert.notEqual(text, 'nothing.here', 'a key name must never reach the screen');
-  assert.equal(text, 'This text is missing.', 'the last resort is the wording of this language');
-  const zh = loadClient({ language: 'zh-CN' });
-  assert.equal(zh.__dshCuaDriverIndicatorClient.t('nothing.here'), '这段文字缺失。');
+test('mergeReleaseAgeExclude: a version that is already allowed is not added twice', () => {
+  const before = [
+    'minimumReleaseAgeExclude:',
+    "  - '@deepseek-ai/dsh-computer-use@0.2.2-rc.5'",
+    "  - '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.5'",
+  ].join('\n');
+  const merged = mergeReleaseAgeExclude(before, OFFICIAL_PACKAGES, '0.2.2-rc.5');
+  assert.equal(merged.changed, false);
+  assert.equal(merged.text, before);
 });
 
-test('the panel asks the host for the language service', () => {
-  const client = readFileSync(path.join(root, 'client.js'), 'utf8');
-  assert.match(client, /inject:\s*\['slots',\s*'locale'\]/u, 'the client must ask for the locale service');
-  assert.match(client, /localeService = ctx\?\.locale \?\? null/u);
-  assert.match(client, /getLocale\(\)/u, 'the language is read from the host service');
+test('mergeReleaseAgeExclude: a package with no entry gets one', () => {
+  const before = ['minimumReleaseAgeExclude:', "  - '@deepseek-ai/cosmokit@1.9.0'", ''].join('\n');
+  const merged = mergeReleaseAgeExclude(before, OFFICIAL_PACKAGES, '0.2.2-rc.6');
+  assert.equal(merged.changed, true);
+  assert.ok(merged.text.includes("  - '@deepseek-ai/dsh-computer-use@0.2.2-rc.6'"));
+  assert.ok(merged.text.includes("  - '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.2.2-rc.6'"));
+  assert.ok(merged.text.includes("  - '@deepseek-ai/cosmokit@1.9.0'"));
+});
+
+test('mergeReleaseAgeExclude: a file it cannot read confidently is left alone', () => {
+  const noBlock = ['packages:', '  - .', ''].join('\n');
+  assert.deepEqual(mergeReleaseAgeExclude(noBlock, OFFICIAL_PACKAGES, '0.2.2-rc.6'), {
+    text: noBlock,
+    changed: false,
+  });
+  assert.deepEqual(mergeReleaseAgeExclude('', OFFICIAL_PACKAGES, '0.2.2-rc.6'), { text: '', changed: false });
+  const block = ['minimumReleaseAgeExclude:', "  - '@deepseek-ai/cosmokit@1.9.0'"].join('\n');
+  assert.deepEqual(mergeReleaseAgeExclude(block, OFFICIAL_PACKAGES, ''), { text: block, changed: false });
+  assert.deepEqual(mergeReleaseAgeExclude(block, [], '0.2.2-rc.6'), { text: block, changed: false });
 });
 
 test('the manifest exports the locale files and ships them', () => {
