@@ -32,8 +32,9 @@ jobs:
         id: syntax_check
         run: |
           node --check lib/index.js
+          node --check lib/channel.mjs
           node --check lib/goal.mjs
-          node --check lib/series.mjs
+          node --check lib/i18n.mjs
 
       # The two test steps below keep their whole output in a log file OUTSIDE
       # the repository: a log inside the working tree would show up in
@@ -46,15 +47,15 @@ jobs:
       # The `id` of each step is the other half of the pair the summary step
       # reads (`steps.<id>.outcome`): change one, change the other, otherwise
       # the summary says "unknown" instead of a conclusion.
-      - name: Goal, banner and gate tests
+      - name: Goal and gate tests
         id: goal_tests
         shell: bash
         run: 'node --test tests/goal.test.mjs 2>&1 | tee "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/goal-tests.log"'
 
-      - name: Lease and stop tests
-        id: series_tests
+      - name: Language and channel tests
+        id: channel_tests
         shell: bash
-        run: 'node --test tests/series.test.mjs 2>&1 | tee "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/series-tests.log"'
+        run: 'node --test tests/i18n.test.mjs tests/channel.test.mjs 2>&1 | tee "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/channel-tests.log"'
 
       # The summary step has to be a step of its own and it has to carry
       # `if: always()`: GitHub's `shell: bash` really runs
@@ -69,7 +70,7 @@ jobs:
           # The conclusion of each step, as GitHub recorded it (not a guess).
           SYNTAX_OUTCOME: ${{ steps.syntax_check.outcome }}
           GOAL_OUTCOME: ${{ steps.goal_tests.outcome }}
-          SERIES_OUTCOME: ${{ steps.series_tests.outcome }}
+          CHANNEL_OUTCOME: ${{ steps.channel_tests.outcome }}
         run: |
           set -uo pipefail; set +e   # GitHub's shell always carries -e (bash --noprofile --norc -eo pipefail)
                                      #   and `set -uo pipefail` alone cannot switch it off ⇒ any failing
@@ -86,10 +87,10 @@ jobs:
           # The logs live outside the repository (see the two steps above).
           LOG_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
           GOAL_LOG="$LOG_DIR/goal-tests.log"
-          SERIES_LOG="$LOG_DIR/series-tests.log"
+          CHANNEL_LOG="$LOG_DIR/channel-tests.log"
           SYNTAX_OUTCOME="${SYNTAX_OUTCOME:-unknown}"
           GOAL_OUTCOME="${GOAL_OUTCOME:-unknown}"
-          SERIES_OUTCOME="${SERIES_OUTCOME:-unknown}"
+          CHANNEL_OUTCOME="${CHANNEL_OUTCOME:-unknown}"
 
           # The failure text of one log.
           #
@@ -152,12 +153,12 @@ jobs:
             echo "| --- | --- |"
             echo "| 语法检查 | $SYNTAX_OUTCOME |"
             echo "| Goal, banner and gate tests | $GOAL_OUTCOME |"
-            echo "| Lease and stop tests | $SERIES_OUTCOME |"
+            echo "| Language and channel tests | $CHANNEL_OUTCOME |"
             echo ""
 
             # ── 2. The failure text of both logs ───────────────────────────────
             write_block "Goal, banner and gate tests" "$GOAL_LOG" "$GOAL_OUTCOME"
-            write_block "Lease and stop tests" "$SERIES_LOG" "$SERIES_OUTCOME"
+            write_block "Language and channel tests" "$CHANNEL_LOG" "$CHANNEL_OUTCOME"
 
             # ── 3. The environment fingerprint (always written)──────────────────
             #   Readings only: the summary is public, so it must never carry

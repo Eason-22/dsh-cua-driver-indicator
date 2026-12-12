@@ -11,14 +11,15 @@
 
 | 路径 | 职责 | 改动规矩 |
 | --- | --- | --- |
-| `lib/index.js` | 插件入口：监听 `tools/execute`、维护提示显隐、组装横幅、**软强制门**、从宿主取会话标题、拉起并驱动 Windows 画面层、把 Esc 事件接到停止逻辑、注册 `computer_control_goal` 工具、跑「官方工具名」自检 | 判定逻辑不要写在这里 |
-| `lib/goal.mjs` | 纯逻辑：目标摘要、人话判定（机器话不进目标）、问句/抱怨判定、动作词映射、横幅拼装、会话身份回落、按会话存放的目标状态、**强制门判定与接线**、消息来源判定 | **零 import** |
-| `lib/series.mjs` | 纯状态机：接管租约、在途调用登记、Esc 停止与封禁范围 | **零 import** |
-| `scripts/windows-takeover.cs` / `.ps1` | Windows 画面层（复制自上游，见 `THIRD_PARTY.md`） | 不要改；要改先去上游 |
-| `tests/goal.test.mjs` | `node --test` 可跑的单元测试（目标摘要、人话判定、动作词、横幅、来源过滤、强制门、闸门接线） | 跟着实现改 |
-| `tests/series.test.mjs` | `node --test` 可跑的单元测试（租约与停止语义） | 跟着实现改 |
+| `lib/index.js` | 插件入口：监听 `tools/execute`、官方通道的操作事件、会话事件与销毁事件；维护提示显隐、拉起并驱动 Windows 画面层、读宿主语言与浏览器半边报来的语言、把 Esc 事件接到宿主的取消调用、注册 `computer_control_goal` 工具 | 判定逻辑不要写在这里 |
+| `lib/channel.mjs` | 纯状态机：桌面租约、动作词、横幅句子、**软强制门**、Esc 的取消调用 | **零外部依赖** |
+| `lib/goal.mjs` | 纯逻辑：目标摘要、人话判定（机器话不进目标）、问句/抱怨判定、会话身份回落、按会话存放的目标状态、**强制门判定与接线**、消息来源判定 | **零外部依赖** |
+| `lib/i18n.mjs` | 纯逻辑：八种语言的字典、官方操作的动作词、横幅拼装、语言归一化、给模型的提示 | **零外部依赖** |
+| `scripts/windows-takeover.cs` / `.ps1` | Windows 画面层（复制自上游，见 `THIRD_PARTY.md`） | 改动要回上游；0.9.0 起本地只留两处补丁 |
+| `tests/goal.test.mjs` | `node --test` 可跑的单元测试（目标摘要、人话判定、会话身份、强制门、闸门接线） | 跟着实现改 |
+| `tests/i18n.test.mjs` | `node --test` 可跑的单元测试（八份字典的键齐全、缺词条回落英文、横幅跟随语言） | 跟着实现改 |
+| `tests/channel.test.mjs` | `node --test` 可跑的单元测试（操作事件→动作词、租约、闸门退回一次、Esc 取消回合） | 跟着实现改 |
 | `scripts/check-package.mjs` | 打包产物检查（`npm pack --dry-run --json` + 断言） | 可以 |
-| `docs/self-check.md` | 发版前逐项自检清单 | 跟真实情况走 |
 | `assets/icon-180.png` | 插件图标（180×180） | 随版本更新 |
 | `cordis.patch.yml` | DSH 的 bundle 补丁声明 | 极少改 |
 
@@ -29,14 +30,14 @@
 
 ```powershell
 node --check lib/index.js
+node --check lib/channel.mjs
 node --check lib/goal.mjs
-node --check lib/series.mjs
-node --test tests/goal.test.mjs
-node --test tests/series.test.mjs
+node --check lib/i18n.mjs
+node --test tests/
 ```
 
-两条 `node --test` 都必须全绿。CI（`.github/workflows/tests.yml`）在 node 20 与 node 22 上
-各跑一遍这两条命令。
+`node --test tests/` 必须全绿。CI（`.github/workflows/tests.yml`）在 node 20 与 node 22 上
+各跑一遍。
 
 打包产物顺手看一眼：
 
@@ -45,15 +46,17 @@ node scripts/check-package.mjs
 ```
 
 它跑 `npm pack --dry-run --json`，然后断言发出去的包里**没有** `node_modules/`、`*.tgz`、
-`*.bak-*`，且**必须有** `lib/goal.mjs`、`lib/index.js`、`lib/series.mjs`、`cordis.patch.yml`、
-`LICENSE`、`README.md`；有违例就 `exit 1`。
+`*.bak-*`，且**必须有** `lib/index.js`、`lib/channel.mjs`、`lib/goal.mjs`、`lib/i18n.mjs`、
+`client.js`、`scripts/windows-takeover.*`、`cordis.patch.yml`、`LICENSE`、`README.md`、
+`README.zh.md`；有违例就 `exit 1`。
 
 ## 改动规矩
 
-### 1. `lib/goal.mjs` 与 `lib/series.mjs` 零 import
+### 1. 三个纯逻辑文件零外部依赖
 
-这两个文件**不许 import 任何东西**（连 `node:fs` 都不行）。它们是纯逻辑：没有宿主、没有
-定时器、没有子进程，所以普通 node 能直接 import，测试能直接驱动。
+`lib/channel.mjs`、`lib/goal.mjs` 与 `lib/i18n.mjs` **不许 import 任何东西**（连 `node:fs`
+都不行）。它们是纯逻辑：没有宿主、没有定时器、没有子进程，所以普通 node 能直接 import，
+测试能直接驱动。
 
 需要读宿主的那条规则，就把规则本身写成纯函数，**由 `lib/index.js` 把宿主的数据喂进来**。
 
@@ -66,7 +69,7 @@ node scripts/check-package.mjs
 - **接线**（读声明目标、读本轮拦截记录、**记住本轮**、**取轮次**）也必须留在被测单元里：
   `evaluateGoalGate(store, states, context)` 只读不写，`runGoalGate(...)` 被拦时由它自己
   `states.set(...)`。
-- 因此 `lib/index.js` 里**不允许**出现 `states.set(`，也不允许内联第二份判定 ——
+- 因此 `lib/channel.mjs` 里**不允许**出现 `states.set(`，也不允许内联第二份判定 ——
   只调 `runGoalGate`、按 `decision` 抛错或放行、必要时打一条 warn。
 
 这条不是洁癖：判定规则测试全绿，**不代表接线是对的**。0.6.1 → 0.6.3 这两版就是因为接线
@@ -91,6 +94,8 @@ node scripts/check-package.mjs
 `tests/goal.test.mjs` 里有一条用例就断言这件事。**不要把版本号写死在测试里**：那条断言拿
 `package.json` 跟自己比。
 
+`package.json` 的 `engines.dsh` 是宿主下限，改它要同时改 README 里的「要求」一节。
+
 改版本时同步更新 `CHANGELOG.md`（只写真实发生过的改动）。
 
 ### 5. 提交信息
@@ -108,7 +113,7 @@ fix: keep the banner off the goal when the turn is missing
 
 1. **升版本号**：`package.json` 的 `version` 用语义化版本；同时更新 `README.md` 顶部第一个
    版本段落与 `CHANGELOG.md`。测试会断言 README 与 `package.json` 一致。
-2. **跑测试**：上面那两条 `node --test` 加 `node scripts/check-package.mjs`，全绿再往下走。
+2. **跑测试**：上面那条 `node --test tests/` 加 `node scripts/check-package.mjs`，全绿再往下走。
 3. **打包**：先用 `npm pack --dry-run --json` 看产物清单，确认没有 `node_modules/`、`*.tgz`、
    `*.bak-*`；再 `npm pack` 打出 tgz。
 4. **装进 profile 试**：
@@ -116,8 +121,8 @@ fix: keep the banner off the goal when the turn is missing
    （确切写法以 `dsh plugin add --help` 为准）。装已发布的版本就是
    `dsh plugin --profile <profile> add dsh-cua-driver-indicator`。
 5. **重启 DSH**：插件与配置都在启动时加载，不重启看不到变化。
-6. **实机验收**：横幅出现、四段文字对得上、Esc 能真的停住本回合、强制门会退回一次、
-   非 Windows 平台只留一条日志不报错。
+6. **实机验收**：横幅出现、四段文字对得上、动作词跟着宿主语言、Esc 能真的停住本回合、
+   强制门会退回一次、非 Windows 平台只留一条日志不报错。
 7. **发布到 npm**：`npm publish`。**发布是不可逆的对外动作，先拿到确认再发。**
 8. **收尾**：把这一版写进 `CHANGELOG.md`，打 `v<version>` tag，推 tag。
 

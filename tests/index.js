@@ -12,6 +12,5 @@
  */
 
 import './goal.test.mjs';
-import './series.test.mjs';
-import './provider.test.mjs';
-import './snap-click.test.mjs';
+import './i18n.test.mjs';
+import './channel.test.mjs';

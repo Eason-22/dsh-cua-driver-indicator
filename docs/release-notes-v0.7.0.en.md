@@ -1,5 +1,11 @@
 # dsh-cua-driver-indicator v0.7.0
 
+> **Historical note.** This file is the release text of 0.7.0 and is kept as it was written
+> then. It describes the install-detection popup, the provider route and `lib/provider.mjs` —
+> **all of which 0.9.0 removed**, because the official channel now ships with the host. The
+> current behaviour is in [README.md](../README.md) and the current change list in
+> [CHANGELOG.md](../CHANGELOG.md); this file is not a description of the plugin any more.
+>
 > Ready to paste into the GitHub Release editor. The Chinese version of the same notes is in
 > `CHANGELOG.md`.
 

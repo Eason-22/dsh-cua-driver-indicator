@@ -3,77 +3,91 @@
 > 这份文档给**维护者与排障的人**看。用户向的完整说明在仓库根目录的
 > [README.md](../README.md)（**英文**，默认正文）与 [README.zh.md](../README.zh.md)（**中文**）；
 > [README.en.md](../README.en.md) 现在只是一页「正文已迁到 README.md」的说明页；
-> 发版自检清单在 [self-check.md](self-check.md)；版本历史在 [CHANGELOG.md](../CHANGELOG.md)。
+> 版本历史在 [CHANGELOG.md](../CHANGELOG.md)。
 
-- **当前版本**：**0.8.0**（与 `package.json` 的 `version` 一致）
+- **当前版本**：**0.9.0**（与 `package.json` 的 `version` 一致）
+- **宿主下限**：**DSH >= 0.3.0-rc.1**（`package.json` 的 `engines.dsh`）
 
-## 桌面精度工具（0.8.0 新增）
+## 插件跟的是哪条通道
 
-宿主自带的官方通道（`cua_driver_native__*`）负责「把鼠标搬到某点」；0.8.0 给它补了四件
-更准的工具，解决「点歪」「点不到小目标」「同名按钮分不清」：
+0.9.0 起，插件只跟**一条**通道：宿主内置的「自动电脑操作」通道
+（`@deepseek-ai/dsh-cua` 的 `cua` 工具与 `cua_run_code` 程序工具）。
 
-- **`cua_snap_click`**：点之前查落点有没有被别的窗口挡住（挡住就返回 `POINT_COVERED`，不点）；
-  点完按三档判定界面变化（`changed` / `changed_elsewhere` / `unchanged`），没变化时按偏移重试一次
-  （只有 `expect_change=idempotent` 才会重试，非幂等目标绝不点第二次）。
-- **`cua_snap_click_named`**：按控件的可访问名字找它并点击。名字比对时会去掉表情、符号和括号里的内容
-  （所以「下载花名册」能命中「📥 下载花名册（全部人员）」）；同名命中多个时**不猜**，返回
-  `AMBIGUOUS_TARGET` 与候选清单；同名控件都在屏幕外时返回 `NOT_VISIBLE`，需要先滚动到它。
-- **`cua_snap_sequence`**：最多 5 步连点，每一步都按名字找、都做三档判定；任何一步失败立刻停住，
-  后面的步骤不会执行，结果里说明停在第几步。
-- **`cua_snap_wait_for`**：等某个名字的控件出现在屏幕上（`timeout_ms`，默认 5000 毫秒），
-  控件出现就算成功，等到超时如实报 `WAIT_TIMEOUT`。
+宿主在 `cua/operation-submit` 里报出每一个操作，事件带着：
 
-另外，读一次界面时每个候选都带一个唯一的 `elementId`，可以按 ID 精确操作（同名控件因此分得清）；
-ID 只活到下一次重读界面，旧 ID 会得到 `ELEMENT_ID_EXPIRED`，不会静默改成按名字猜。控件支持 InvokePattern 时
-会在后台运行（`manner: invoke`，鼠标不动），否则按坐标点（`manner: point`）。
+- `sessionId`：谁在开电脑；
+- `method`：这个操作是什么（`click` / `typeText` / `pressKey` / `screenshot` …）；
+- `finished`：原生请求结束时 settle 的 promise。
 
-**限制**：这四件工具只在 Windows 上可用（原生那一半是 WinForms + UIA）；像飞书这种自己画界面的
-Chromium 应用不支持后台 InvokePattern，那里只能坐标点击。
+插件订阅这两个事件（`cua/operation-submit` 与 `cua/operation-prepare`），
+把 `method` 翻成动作词画横幅。
 
+> **这两个事件在不在宿主的事件目录里，取决于官方 CUA 包装没装。** 它们是
+> `@deepseek-ai/dsh-cua` 在自己的 `declare module '@deepseek-ai/cordis'` 里加进
+> `Events` 的：装了那个包，目录里就有；没装，目录里就没有，`cua/operation-submit`
+> 永远不会发出。所以插件是**防着点订阅**的 —— 宿主没有这条通道时，插件什么也不画，
+> 也不报错。
 
-## 插件与宿主之间：官方通道的状态路由
+> 早期版本靠「工具名前缀」猜是哪个官方工具在跑，那套词表已经删掉了。
 
-本插件的浏览器那一半要问宿主「官方电脑控制通道在不在」，走的是插件自己注册的一条路由。
+## 四件事与它们各自的真源
 
-### 路由路径：`/api/__dsh_cua_indicator/provider`
+| 事 | 真源 | 代码位置 |
+| --- | --- | --- |
+| 文字条 | `cua/operation-submit` 的 `method` | `lib/channel.mjs`（状态机）+ `lib/index.js`（接线） |
+| 动作词的语言 | 宿主 locale 服务 → 浏览器半边报来的语言 → 英文 | `lib/i18n.mjs` + `client.js` |
+| 目标门槛 | `lib/goal.mjs` 的 `runGoalGate` | `lib/channel.mjs` 的 `goalGate` |
+| 物理 Esc | 助手的键盘钩子 → `agent.cancel({kind:'user'}, {keepInbox:true})` | `lib/index.js` 的 `onStopRequest` |
 
-- 宿主**只把 `/api/` 下的路径交给插件**，其余路径不在放行区里。
-- 浏览器那一半用**相对路径** `api/__dsh_cua_indicator/provider`（**不带前导斜杠**）：桌面版的页面跑在
-  `dsh-app://app/` 下，带前导斜杠会解析成 `dsh-app://__dsh_cua_indicator/provider`，同样落在放行区外。
-- 两边必须一致：宿主路径去掉前导斜杠 **==** 客户端路径。`tests/provider.test.mjs` 里有一条
-  「the host route and the client route are the same path」把这件事钉死，防止两边再漂。
+## 路由：只有一条，报语言用
 
-### 注册时机：等 webServer 就绪后再注册
+- 路径：`/api/__dsh_cua_indicator/locale`（POST，body `{ "locale": "zh-CN" }`）。
+- **`/api/` 是本插件选的前缀，不是宿主限制。** 宿主按请求的 URL 路径匹配插件路由
+  （`kind: 'exact'` 或 `kind: 'prefix'`），挂在哪儿都行 —— 别的插件就有挂在 `/api/`
+  之外的（实测 `/plugins/dsh-agent-teams/state` 返回 401 而不是 404，说明路由在，
+  只是要过鉴权）。这里选 `/api/` 只是给自己圈一个命名空间。
+- **两端写法不同、指向同一个 URL。** 宿主侧注册带前导斜杠的 `/api/__dsh_cua_indicator/locale`；
+  浏览器那一半写**不带前导斜杠**的 `api/__dsh_cua_indicator/locale`，由页面以应用根
+  （`dsh-app://app/`）为基准解析成 `dsh-app://app/api/__dsh_cua_indicator/locale`。
+  客户端若写成 `/api/…` 会解析到 `dsh-app://api/…`，那是另一个 URL。
+- **两端的字符串必须互相对应**：宿主路径去掉前导斜杠 **==** 客户端路径。
+- 路由走 `ctx.inject(['webServer'], …)`：**webServer 什么时候就绪，路由就什么时候挂上**。
+  插件挂载那一刻 webServer 常常还没起来，所以不能同步取服务、取不到就放弃。
 
-插件走 `ctx.inject(['webServer'], …)`：**webServer 什么时候就绪，路由就什么时候挂上**。
+### 语言的优先级
 
-插件挂载那一刻 webServer 常常还没起来。早期版本在 `apply` 里**同步**取服务、取不到就放弃 ——
-路由**从未注册**过，面板去取状态只会拿到 401，于是按「状态不明」处理，什么都不画。
-一直没就绪（无头模式）也只是**不挂这条路由**，插件的其它能力照常工作。
+`hostLocale ?? reportedLocale ?? 'en'`，三个字段各管一段：
 
-### 真机读数（2026-11-05，desktop profile）
+| 字段 | 谁写它 | 什么时候说了算 |
+| --- | --- | --- |
+| `hostLocale` | `readHostLocale()`，每次画横幅前重读 | 宿主有 locale 服务时**总是**它说了算 |
+| `reportedLocale` | 浏览器半边 POST 到上面那条路由 | 只在宿主没有 locale 服务（`hostLocale` 为空）时兜底 |
+| `'en'` | 没有 | 两边都没有时 |
 
-- `GET /api/__dsh_cua_indicator/provider` → **200**，body 里 `status: "installed-disabled"`；
-  屏幕弹出「官方电脑控制插件装了，但没有启用」卡片。
-- 对照读数：`/api/definitely-not-a-route-xyz` 同样返回 **401** —— **401 不代表路由存在**，
-  只看 401 会误判成「路由没注册」。
+浏览器上报**不会覆盖**宿主语言：路由只写 `reportedLocale`，宿主值另存一份。
+宿主语言改了也能跟上 —— `syncShow()` 每次画之前都重读一次。
 
 ## 排障时先看这两处痕迹
 
 宿主侧（插件日志）：
 
-- `the official-channel route is registered (/api/__dsh_cua_indicator/provider)` —— 路由挂上了。
-- `the official-channel route could not be scheduled` / `… was refused` /
+- `the language route is registered (/api/__dsh_cua_indicator/locale)` —— 路由挂上了。
+- `the language route could not be scheduled` / `… was refused` /
   `no web server on this host` / `the host context has no inject` —— 没挂上。
+- `the host locale is <xx>` —— 宿主自己的 locale 服务答了，宿主语言优先。
+- `this host has no locale service: the browser report is the language source` ——
+  宿主没有 locale 服务（0.3.0-rc.1 就是这样），语言完全来自浏览器上报。
+- `stopped by Escape: the running turn was cancelled` —— Esc 停住了这一回合。
 
 浏览器侧（开发者工具控制台）：
 
-- `[dsh-cua-driver-indicator] reading the provider state failed (route: api/__dsh_cua_indicator/provider): …`
-  —— 取状态失败；后面跟的是 HTTP 状态码或错误信息。
+- 取语言失败时是一条取不到状态的报错；浏览器那一半**不上报**失败，只报一次。
 
 ## 版本号在哪些地方
 
-- `package.json` 的 `version`：**0.7.0**（唯一事实来源）。
-- 本文件顶部的「当前版本」：**0.7.0**。
-- 根目录 [README.md](../README.md) 的第一条版本说明块（`**0.7.0：…**`）：**0.7.0**。
+- `package.json` 的 `version`：**0.9.0**（唯一事实来源）。
+- 本文件顶部的「当前版本」：**0.9.0**。
+- 根目录 [README.md](../README.md) 的第一条版本说明块：**0.9.0**。
 - 主入口 `lib/index.js`：**没有**版本常量 —— 插件自己从不读自己的版本，所以不存在第二处会漂的数字。
+- `tests/goal.test.mjs` 里有一条测试断言 README 与 `package.json` 的版本一致 ——
+  改了一处就必须改另一处。
