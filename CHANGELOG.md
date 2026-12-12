@@ -1,3 +1,5 @@
+中文 / English
+
 # 更新日志
 
 本文件记录 `dsh-cua-driver-indicator` 每个版本**真实发生过的改动**。
@@ -53,6 +55,40 @@
 - `lib/channel.mjs`：可见层的状态机（桌面租约、动作词、横幅句子、目标门槛、Esc）。
 - `lib/i18n.mjs`：八种语言的字典与横幅拼装。
 - `tests/i18n.test.mjs`、`tests/channel.test.mjs`：语言与状态机的单元测试。
+
+### English
+
+- **From 0.9.0 the plugin supports DSH >= 0.3.0-rc.1 only.** It follows one channel: the
+  official computer use channel (`cua` and the `cua_run_code` program tool). On an older
+  host the plugin does nothing; `engines.dsh` states the floor.
+- **The banner is driven by the official channel's events.** It subscribes to
+  `cua/operation-submit` (and `cua/operation-prepare` when needed), turns the reported
+  `method` into an action word, and falls back to the generic word when the operation
+  settles. It no longer guesses from tool-name prefixes.
+- **Action words follow the host language.** The host's own locale service is asked first;
+  when it has none, the browser half reports `ctx.locale.getSnapshot().active` through the
+  plugin's route. Eight languages are built in (`zh`/`en`/`ja`/`de`/`es`/`fr`/`pt`/`ru`),
+  and a missing word falls back to English. An empty `indicatorText`/`goalTemplate` means
+  "use the host language".
+- **The goal gate covers `cua_run_code` and `cua`.** A desktop call without a declared goal
+  is bounced once with an error that tells the model to call `computer_control_goal`; a
+  retry in the same turn is let through, counted per turn.
+- **Physical Escape becomes the host's own stop.** Pressing it calls
+  `agent.cancel({ kind: 'user' }, { keepInbox: true })`, the same as the Stop button.
+
+Removed:
+
+- the legacy Cua Driver channel (`cua_driver_native__*`) and its 56-tool action table;
+- the screen-edge glow and pointer halo (the banner and the keyboard hook stay);
+- the four `cua_snap_*` precision tools and their scripts;
+- the install check, one-click install, version alignment and `provider-bundle/`;
+- the self-check.
+
+Added:
+
+- `lib/channel.mjs` (lease, action word, banner sentence, goal gate, Escape);
+- `lib/i18n.mjs` (eight languages and the banner assembly);
+- `tests/i18n.test.mjs` and `tests/channel.test.mjs`.
 
 ## [0.8.0] — 2026-11-06（预览版）
 

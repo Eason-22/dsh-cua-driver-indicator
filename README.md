@@ -201,6 +201,21 @@ every push and pull request.
 Contributions, the change rules and the release flow are in
 [CONTRIBUTING.md](CONTRIBUTING.md); the version history is in [CHANGELOG.md](CHANGELOG.md).
 
+## Verification
+
+The live readings of 0.9.0 are in
+[docs/measurements/2026-12-13-0.9.0-live.md](docs/measurements/2026-12-13-0.9.0-live.md); the
+static readings taken before the channel switch are in
+[docs/measurements/2026-12-13-0.9.0.md](docs/measurements/2026-12-13-0.9.0.md). This section
+states the conclusions only; the records hold the raw readings.
+
+- Verified on the live host: the plugin loads (`active`), the goal gate bounces
+  `cua_run_code` once when no goal was declared, the four-part banner and its
+  `Esc 停止` hint are visible, and the banner follows the session that holds the
+  desktop.
+- Not yet verified: the physical Escape end to end, the English UI, and a separate
+  web instance. The record's limitations section names them.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). The picture layer comes from upstream: see `THIRD_PARTY.md` and

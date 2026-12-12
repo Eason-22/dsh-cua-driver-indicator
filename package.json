@@ -1,7 +1,7 @@
 {
   "name": "dsh-cua-driver-indicator",
   "version": "0.9.0",
-  "description": "Visibility layer for DSH's official built-in computer-control channel (the cua tool and the cua_run_code program tool of @deepseek-ai/dsh-cua, DSH >= 0.3.0-rc.1): a screen text bar that names the session, the running operation and the current goal while the official channel drives the desktop; action words that follow the host's language (zh/en/ja/de/es/fr/pt/ru, English as the fallback); a soft goal gate that sends a session back once when it drives the desktop without declaring a goal; and a physical Esc that becomes the host's own stop. It performs no desktop operation of its own. Windows only.",
+  "description": "Visibility layer for DSH's official computer-use channel (cua / cua_run_code, DSH >= 0.3.0-rc.1): a screen text bar with session, action and goal, action words in 8 host languages, a soft goal gate and a physical Esc stop. Windows only.",
   "keywords": [
     "dsh",
     "dsh-plugin",
