@@ -3,23 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   DEFAULT_MAX_CHARS,
-  DEFAULT_BANNER_HEAD,
-  DEFAULT_GOAL_TEMPLATE,
   DEFAULT_MAX_TITLE_CHARS,
-  DEFAULT_ACTION_WORD,
-  MAIN_SESSION_LABEL,
-  SUBAGENT_SESSION_LABEL,
-  SUBAGENT_TASK_LABEL,
   summarizeGoal,
   summarizeHumanGoal,
-  composeBannerText,
-  actionWordFor,
   looksLikeInstruction,
   isSubagentSession,
   isDerivedSession,
   isMachineTitle,
   normalizeSessionTitle,
-  sessionLabel,
+  sessionIdentity,
   GoalStore,
   extractUserText,
   isHumanInstruction,
@@ -83,124 +75,6 @@ test('an empty or non-string input has no summary', () => {
   assert.equal(summarizeGoal({ text: 'hello' }), null);
 });
 
-test('the banner names the session, the action and the goal', () => {
-  assert.equal(DEFAULT_BANNER_HEAD, 'DSH 正在控制电脑');
-  assert.equal(DEFAULT_GOAL_TEMPLATE, '目标：{goal}');
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', '改简历', '目标：{goal}', '正在点击'),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在点击 · 目标：改简历',
-  );
-});
-
-test('the goal segment is dropped when there is no goal', () => {
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', null, '目标：{goal}', '正在看屏幕'),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在看屏幕',
-  );
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', undefined, '目标：{goal}', '正在看屏幕'),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在看屏幕',
-  );
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', '   ', '目标：{goal}', '正在看屏幕'),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在看屏幕',
-  );
-  assert.ok(
-    !composeBannerText('DSH 正在控制电脑', '整理简历', null).includes('目标'),
-    'no empty "目标：" is left behind',
-  );
-});
-
-test('the action segment is always there', () => {
-  assert.equal(DEFAULT_ACTION_WORD, '正在操作桌面');
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', null),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在操作桌面',
-    'an unknown action falls back to a safe word',
-  );
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', null, '目标：{goal}', '   '),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在操作桌面',
-    'a blank action falls back too',
-  );
-});
-
-test('the banner falls back to a head and a session label', () => {
-  assert.equal(composeBannerText('', '', null), 'DSH 正在控制电脑 · 会话《主会话》· 正在操作桌面');
-  assert.equal(
-    composeBannerText('   ', '  ', null),
-    'DSH 正在控制电脑 · 会话《主会话》· 正在操作桌面',
-    'blank parts fall back to the defaults',
-  );
-});
-
-test('a goal template without {goal} is concatenated with the goal', () => {
-  assert.equal(
-    composeBannerText('DSH 正在控制电脑', '整理简历', '改简历', '正在处理: '),
-    'DSH 正在控制电脑 · 会话《整理简历》· 正在操作桌面 · 正在处理: 改简历',
-  );
-});
-
-// --- The action segment: a fact about the running tool ------------------------
-//
-// The host knows which official tool is running, so the banner can say what
-// is happening right now. That segment is the one part of the banner that is
-// always true, even when there is no goal to show.
-
-test('every official tool maps to a Chinese action word', () => {
-  const expected = [
-    ['get_desktop_state', '正在看屏幕'],
-    ['get_window_state', '正在看屏幕'],
-    ['get_screenshot', '正在看屏幕'],
-    ['click', '正在点击'],
-    ['double_click', '正在点击'],
-    ['right_click', '正在点击'],
-    ['type_text', '正在输入'],
-    ['press_key', '正在按键'],
-    ['hotkey', '正在按键'],
-    ['scroll', '正在滚动'],
-    ['drag', '正在拖拽'],
-    ['launch_app', '正在启动程序'],
-    ['open', '正在启动程序'],
-    ['list_windows', '正在查看窗口'],
-    ['list_apps', '正在查看窗口'],
-    ['get_config', '正在查看窗口'],
-    ['move', '正在移动鼠标'],
-    ['move_cursor', '正在移动鼠标'],
-    ['bring_to_front', '正在切换窗口'],
-    ['start_recording', '正在录制屏幕'],
-    ['stop_recording', '正在录制屏幕'],
-    ['clipboard_read', '正在操作剪贴板'],
-    ['clipboard_write', '正在操作剪贴板'],
-    ['set_clipboard', '正在操作剪贴板'],
-    ['browser_navigate', '正在操作浏览器'],
-    ['browser_click', '正在操作浏览器'],
-    ['browser_type', '正在操作浏览器'],
-    ['browser_pointer', '正在操作浏览器'],
-    ['page', '正在操作浏览器'],
-  ];
-  for (const [tool, word] of expected) {
-    assert.equal(actionWordFor(tool), word, `${tool} is ${word}`);
-    assert.equal(actionWordFor(`cua_driver_native__${tool}`), word, `the prefixed name works too`);
-  }
-});
-
-test('an unknown tool falls back to a safe action word', () => {
-  assert.equal(actionWordFor('some_tool_nobody_mapped'), DEFAULT_ACTION_WORD);
-  assert.equal(actionWordFor('cua_driver_native__some_tool_nobody_mapped'), DEFAULT_ACTION_WORD);
-  assert.equal(actionWordFor(''), DEFAULT_ACTION_WORD);
-  assert.equal(actionWordFor(null), DEFAULT_ACTION_WORD);
-  assert.equal(actionWordFor(undefined), DEFAULT_ACTION_WORD);
-  assert.equal(actionWordFor(42), DEFAULT_ACTION_WORD);
-});
-
-test('the action word is never empty and never an English tool name', () => {
-  for (const tool of ['click', 'type_text', 'brand_new_tool', '']) {
-    const word = actionWordFor(tool);
-    assert.ok(word.length > 0, 'the action word is never empty');
-    assert.ok(!/[a-z_]/i.test(word), 'the action word is Chinese, not the tool name');
-  }
-});
 
 // --- A question or a complaint is not a task ----------------------------------
 //
@@ -268,13 +142,14 @@ test('a subagent session is named by its kind', () => {
   assert.equal(isSubagentSession(undefined), false);
 });
 
-test('the session label falls back to the kind of the session', () => {
-  assert.equal(sessionLabel({ header: { origin: 'subagent' } }, null), '子代理');
-  assert.equal(sessionLabel({ header: { origin: 'user' } }, null), '主会话');
-  assert.equal(sessionLabel(undefined, null), '主会话');
-  assert.equal(sessionLabel({ header: { origin: 'subagent' } }, '真实标题'), '真实标题');
-  assert.equal(MAIN_SESSION_LABEL, '主会话');
-  assert.equal(SUBAGENT_SESSION_LABEL, '子代理');
+test('the session identity falls back to the kind of the session', () => {
+  assert.deepEqual(sessionIdentity({ header: { origin: 'subagent' } }, null), { kind: 'subagent', title: null });
+  assert.deepEqual(sessionIdentity({ header: { origin: 'user' } }, null), { kind: 'main', title: null });
+  assert.deepEqual(sessionIdentity(undefined, null), { kind: 'main', title: null });
+  assert.deepEqual(
+    sessionIdentity({ header: { origin: 'subagent' } }, '真实标题'),
+    { kind: 'subagent', title: '真实标题' },
+  );
 });
 
 // --- The identity of a team session in the banner ------------------------------
@@ -384,25 +259,24 @@ test('the banner names a team session by its kind, not by its machine title', ()
       parentSession: 'session-84145029-efdd-4fb7-bf41-1495a9e45789',
     },
   };
-  assert.equal(sessionLabel(teamMember, TEAM_DISPATCH_TEXT), SUBAGENT_TASK_LABEL);
-  assert.equal(sessionLabel(teamMember, TEAM_HOST_TITLE), SUBAGENT_TASK_LABEL, 'the title the host really stores');
-  assert.equal(sessionLabel(teamMember, null), SUBAGENT_SESSION_LABEL, 'no title at all');
-  assert.equal(sessionLabel(teamMember, HUMAN_TITLE), HUMAN_TITLE, 'a human title is still shown');
-  assert.equal(SUBAGENT_TASK_LABEL, '子代理任务');
+  assert.deepEqual(sessionIdentity(teamMember, TEAM_DISPATCH_TEXT), { kind: 'subagentTask', title: null });
+  assert.deepEqual(
+    sessionIdentity(teamMember, TEAM_HOST_TITLE),
+    { kind: 'subagentTask', title: null },
+    'the title the host really stores',
+  );
+  assert.deepEqual(sessionIdentity(teamMember, null), { kind: 'subagent', title: null }, 'no title at all');
+  assert.deepEqual(
+    sessionIdentity(teamMember, HUMAN_TITLE),
+    { kind: 'subagent', title: HUMAN_TITLE },
+    'a human title is still shown',
+  );
 });
 
 test('a plain session falls back to its own name when its title is machine text', () => {
-  assert.equal(sessionLabel({ header: { delegationDepth: 0 } }, TEAM_DISPATCH_TEXT), MAIN_SESSION_LABEL);
-  assert.equal(sessionLabel(undefined, TEAM_DISPATCH_TEXT), MAIN_SESSION_LABEL);
-  assert.equal(sessionLabel({ header: {} }, null), MAIN_SESSION_LABEL);
-});
-
-test('the banner sentence of a team session carries no machine title', () => {
-  const teamMember = { header: { origin: 'subagent', delegationDepth: 1 } };
-  const label = sessionLabel(teamMember, TEAM_HOST_TITLE);
-  const banner = composeBannerText('DSH 正在控制电脑', label, '写插件文件到工作区', '目标：{goal}', '正在操作桌面');
-  assert.equal(banner, 'DSH 正在控制电脑 · 会话《子代理任务》· 正在操作桌面 · 目标：写插件文件到工作区');
-  assert.ok(!banner.includes('AgentTeams'), 'the machine title is nowhere in the banner');
+  assert.deepEqual(sessionIdentity({ header: { delegationDepth: 0 } }, TEAM_DISPATCH_TEXT), { kind: 'main', title: null });
+  assert.deepEqual(sessionIdentity(undefined, TEAM_DISPATCH_TEXT), { kind: 'main', title: null });
+  assert.deepEqual(sessionIdentity({ header: {} }, null), { kind: 'main', title: null });
 });
 
 test('a long session title is cut at the limit', () => {
@@ -448,15 +322,6 @@ test('only a declared goal counts as a declared goal', () => {
   assert.equal(store.hasModelGoal('s2'), false, 'other sessions have none');
   store.setAutoGoal('s1', '整理桌面');
   assert.equal(store.hasModelGoal('s1'), false, 'a new instruction drops the declared goal');
-});
-
-test('clearing the model goal keeps the automatic summary', () => {
-  const store = new GoalStore();
-  store.setAutoGoal('s1', '整理桌面');
-  store.setModelGoal('s1', '改简历');
-  store.clearModelGoal('s1');
-  assert.equal(store.forSession('s1'), '整理桌面');
-  assert.deepEqual(store.entryFor('s1'), { model: null, auto: '整理桌面' });
 });
 
 test('an unknown session id falls back to the global bucket', () => {
@@ -611,12 +476,63 @@ test('the store keeps the declared goal until a new instruction arrives', () => 
   assert.deepEqual(store.entryFor('s1'), { model: null, auto: '把保险库推送目录改成 data/plugins/' });
 });
 
-test('the plugin does not clear the declared goal when a turn ends', () => {
+test('the plugin does not touch the goal store when a turn ends', () => {
+  // The turn boundary is the place the goal used to be cleared, so the guard
+  // is written against the store operations a turn/end handler could reach
+  // for — not against one helper that happened to exist once.
   const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
-  assert.ok(
-    !/turn\/end[\s\S]{0,400}clearModelGoal/.test(source),
-    'the turn/end handler must not clear the model goal',
+  const handler = /'turn\/end'[\s\S]{0,600}?\n  \}, \{ global: true \}\);/.exec(source);
+  assert.ok(handler !== null, 'the turn/end handler is there');
+  for (const operation of ['setModelGoal(', 'setAutoGoal(', 'goals.delete(']) {
+    assert.ok(
+      !handler[0].includes(operation),
+      `the turn/end handler must not call ${operation}`,
+    );
+  }
+});
+
+// --- The language chain --------------------------------------------------------
+//
+// `hostLocale ?? reportedLocale ?? 'en'`. The order is the whole contract: the
+// host decides what language the user reads the app in, the page only answers
+// when the host cannot, and English is the last resort. The resolver lives in
+// lib/index.js, which needs a host to run, so the order is pinned here.
+
+test('the language chain is host, then the browser report, then English', () => {
+  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
+  const resolver = /function currentLocale\(\)\s*\{[\s\S]*?\n  \}/.exec(source);
+  assert.ok(resolver !== null, 'currentLocale is there');
+  assert.match(
+    resolver[0],
+    /hostLocale\s*\?\?\s*reportedLocale\s*\?\?\s*FALLBACK_LOCALE/,
+    'the order is host → report → English, and nothing else',
   );
+});
+
+test('the browser report never overwrites the host language', () => {
+  // The route is the ONLY writer of the report, and the host's value is
+  // remembered in a field of its own — so a POST from the page can never
+  // replace what the host said.
+  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
+  const route = /function registerLocaleRoute|const localeRoute = \{[\s\S]*?handler:[\s\S]*?\n    \},\n  \};/.exec(source);
+  assert.ok(route !== null, 'the locale route is there');
+  assert.ok(
+    route[0].includes('reportedLocale = reported'),
+    'the route stores the report in its own field',
+  );
+  assert.ok(
+    !/hostLocale\s*=/.test(route[0]),
+    'the route never writes the host language',
+  );
+});
+
+test('the host language is re-read before every draw', () => {
+  // A language the user changes while the desktop is under control must be
+  // picked up; reading it once at mount would leave the banner stale.
+  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
+  const sync = /async function syncShow\(\)\s*\{[\s\S]{0,700}/.exec(source);
+  assert.ok(sync !== null, 'syncShow is there');
+  assert.ok(sync[0].includes('refreshHostLocale()'), 'syncShow refreshes the host language');
 });
 
 // --- Session history backfill -------------------------------------------------
@@ -1147,15 +1063,18 @@ test('the plugin asks the tested unit and never wires the gate itself', () => {
   // assemble the facts of the decision (the declared goal, the block record)
   // and it may not write the gate state itself — the "remember this turn"
   // step belongs inside the unit, where a mistake is a failing test.
-  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
+  //
+  // The unit is lib/channel.mjs: it is the piece that stands between the
+  // host's tools and the gate.
+  const source = readFileSync(new URL('../lib/channel.mjs', import.meta.url), 'utf8');
   assert.ok(source.includes('runGoalGate('), 'the gate runs through the tested unit');
-  assert.ok(!source.includes('evaluateGoalGate('), 'the plugin does not evaluate by itself');
-  assert.ok(!source.includes('decideGoalGate('), 'the plugin does not decide on its own');
-  assert.ok(!source.includes('gateStateBlocks('), 'the plugin does not read the block record on its own');
-  assert.ok(!source.includes('nextGateState('), 'the plugin does not build the next state on its own');
+  assert.ok(!source.includes('evaluateGoalGate('), 'the unit does not evaluate by itself');
+  assert.ok(!source.includes('decideGoalGate('), 'the unit does not decide on its own');
+  assert.ok(!source.includes('gateStateBlocks('), 'the unit does not read the block record on its own');
+  assert.ok(!source.includes('nextGateState('), 'the unit does not build the next state on its own');
   assert.ok(
     !/states\s*\.\s*set\s*\(/i.test(source),
-    'the plugin does not write the gate state itself',
+    'the unit does not write the gate state itself',
   );
 });
 
@@ -1164,18 +1083,18 @@ test('the plugin hands the turn to the gate', () => {
   // inside it. It is read out of the host by `execTurn` and handed over with
   // the context; if the hand-over ever lost the turn, the gate would stop
   // counting and the call site would be the only place that knew.
-  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../lib/channel.mjs', import.meta.url), 'utf8');
   const call = /runGoalGate\([\s\S]*?\{([\s\S]*?)\}\s*\)/.exec(source);
   assert.ok(call !== null, 'the gate is called with a context object');
   assert.ok(/\bturn\b/.test(call[1]), 'the context carries the turn');
 });
 
 test('the plugin forgets the gate state under the key the gate wrote it', () => {
-  const source = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8');
-  const clear = /function clearGate\([\s\S]*?\n {2}\}/.exec(source);
-  assert.ok(clear !== null, 'the gate state is forgotten by clearGate');
+  const source = readFileSync(new URL('../lib/channel.mjs', import.meta.url), 'utf8');
+  const clear = /turnEnded\([\s\S]*?\{[\s\S]*?\}/.exec(source);
+  assert.ok(clear !== null, 'the gate state is forgotten when a turn ends');
   assert.ok(
-    clear[0].includes('gateStateKey('),
+    clear[0].includes('goalStoreKey('),
     'the state is forgotten under the very key the gate wrote it under',
   );
 });

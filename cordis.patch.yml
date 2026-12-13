@@ -1,10 +1,15 @@
 # dsh-cua-driver-indicator — bundle patch layer
 #
-# Mounts one host plugin row. The plugin draws the takeover indicator for the
-# official built-in Cua Driver channel (cua_driver_native__*) and turns a
-# physical Esc into a real stop. It registers one model-visible tool,
-# computer_control_goal, which only declares the current banner goal and never
-# acts on the desktop.
+# Mounts one host plugin row. The plugin draws the takeover banner for DSH's
+# official built-in computer-control channel (the `cua` tool and the
+# `cua_run_code` program tool of @deepseek-ai/dsh-cua, DSH >= 0.3.0-rc.1) and
+# turns a physical Esc into the host's own stop. It registers one
+# model-visible tool, computer_control_goal, which only declares the current
+# banner goal and never acts on the desktop.
+#
+# The banner's wording follows the host's language, so nothing is pinned to
+# one language here: `indicatorText` and `goalTemplate` are empty by default
+# and the plugin fills them from the dictionary of the host's locale.
 #
 # The row id is the plugin's own id (cua-driver-indicator); the name is the npm
 # package that provides it.
@@ -13,5 +18,4 @@
     - id: cua-driver-indicator
       name: 'dsh-cua-driver-indicator'
       config:
-        indicatorText: 'DSH 正在控制电脑'
         indicatorPosition: top

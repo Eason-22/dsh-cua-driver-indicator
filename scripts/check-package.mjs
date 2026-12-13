@@ -26,45 +26,44 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 /**
- * The official computer-control packages.
+ * The official packages this plugin follows.
  *
- * This plugin does NOT depend on them: it asks the user whether the
- * independent provider bundle may be installed, and that bundle pulls the
- * official packages in. A dependency here would put the official packages
- * into this package's own manifest - and official packages move with the
- * host, so a fixed version of them would be wrong twice a year.
+ * The plugin does NOT depend on any of them: the official computer-control
+ * channel belongs to the host, which ships these packages itself. Listing
+ * them here is how the two guards further down know what to look for —
+ *
+ *   1. this package must never declare one of them as a dependency (such a
+ *      dependency would pin a version that moves with the host);
+ *   2. no source file may name one of them with a FIXED version.
+ *
+ * `@deepseek-ai/dsh-cua` is the channel itself (the `cua` tool and the
+ * `cua_run_code` program tool); the others are what it dispatches to.
  */
 const OFFICIAL_PACKAGES = [
+  '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-cua-windows',
+  '@deepseek-ai/dsh-cua-animations',
   '@deepseek-ai/dsh-computer-use',
-  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native',
 ];
-
-/**
- * The provider bundle.
- *
- * Its source lives in this repository (so a reader can see and review it),
- * but it is published as its OWN npm package and updated on its own. It
- * must therefore never travel inside this package's tarball.
- */
-const PROVIDER_BUNDLE = 'provider-bundle';
 
 /** The files that carry the runtime code. */
 const SOURCE_FILES = [
   'lib/index.js',
-  'lib/provider.mjs',
+  'lib/channel.mjs',
   'lib/goal.mjs',
-  'lib/series.mjs',
+  'lib/i18n.mjs',
   'client.js',
-  'provider-bundle/package.json',
 ];
 
 /** Files that have to be in the tarball, or the install is broken. */
 const REQUIRED = [
-  'lib/goal.mjs',
   'lib/index.js',
-  'lib/provider.mjs',
-  'lib/series.mjs',
+  'lib/channel.mjs',
+  'lib/goal.mjs',
+  'lib/i18n.mjs',
   'client.js',
+  'scripts/windows-takeover.cs',
+  'scripts/windows-takeover.ps1',
   'cordis.patch.yml',
   'LICENSE',
   'README.md',
@@ -93,10 +92,6 @@ const FORBIDDEN = [
   {
     label: '*.bak-*',
     matches: (file) => path.posix.basename(file).includes('.bak-'),
-  },
-  {
-    label: 'provider-bundle/ (it is published on its own)',
-    matches: (file) => file === PROVIDER_BUNDLE || file.startsWith(`${PROVIDER_BUNDLE}/`),
   },
 ];
 
@@ -197,8 +192,8 @@ for (const required of REQUIRED) {
 }
 
 // This package must not depend on the official computer-control packages:
-// they belong to the independent provider bundle, and they move with the
-// host, so a dependency here would freeze the wrong version.
+// they belong to the host, and they move with it, so a dependency here would
+// freeze the wrong version.
 let ownManifest;
 try {
   ownManifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -214,9 +209,17 @@ for (const section of ['dependencies', 'devDependencies', 'peerDependencies', 'o
   }
 }
 
-// No source file may name a FIXED version of an official package. The
-// install target and the provider bundle's dependencies are ranges, so a
-// fixed version can only ever be a mistake.
+// The channel package is the one dependency that would break this plugin most
+// quietly: the host owns the `cua` tool, so a second copy of it here would
+// fight the host's own registration. It is named on its own so the guard still
+// fires if the list above is ever trimmed.
+if ('@deepseek-ai/dsh-cua' in (ownManifest.dependencies ?? {})) {
+  problems.push('package.json must not depend on @deepseek-ai/dsh-cua (the host ships it)');
+}
+
+// No source file may name a FIXED version of an official package. Those
+// packages belong to the host and move with it, so a pinned version can only
+// ever be a mistake.
 for (const file of SOURCE_FILES) {
   let text;
   try {
@@ -229,63 +232,6 @@ for (const file of SOURCE_FILES) {
     if (new RegExp(`${escaped}@\\d+\\.\\d+\\.\\d+`).test(text)) {
       problems.push(`${file} names a fixed version of ${name}`);
     }
-  }
-}
-
-// Every insert row of the provider bundle must say `disabled: false` ITSELF.
-//
-// The host's Loader dialect reads `disabled` from the insert item: a row
-// that leaves it out is inserted in the disabled state, so the official
-// channel never comes up. The user then clicks "install", the install
-// succeeds, and the plugin still reports "installed but disabled" - the
-// channel is on the machine and cannot be used. The profile patch that
-// works on this machine writes `disabled: false` on both rows, so both rows
-// here must say it too.
-//
-// The file is read with a regular expression on purpose: this script must
-// not grow a YAML dependency just for one assertion.
-const PROVIDER_PATCH_FILE = 'provider-bundle/cordis.patch.yml';
-
-/**
- * The insert rows of the provider patch, with the flag they declare.
- *
- * @param {string} text the patch file
- * @returns {Array<{id: string, disabled: boolean}>}
- */
-function providerPatchRows(text) {
-  const rows = [];
-  let current = null;
-  for (const line of text.split(/\r?\n/)) {
-    if (line.trim().startsWith('#')) continue;
-    const idMatch = /^\s*-\s+id:\s*(.+?)\s*$/.exec(line);
-    if (idMatch !== null) {
-      current = { id: idMatch[1].replace(/^['"]|['"]$/gu, ''), disabled: false };
-      rows.push(current);
-      continue;
-    }
-    if (current !== null && /^\s*disabled\s*:/u.test(line)) {
-      current.disabled = /^\s*disabled\s*:\s*false\s*$/u.test(line);
-    }
-  }
-  return rows;
-}
-
-let providerPatch;
-try {
-  providerPatch = readFileSync(path.join(root, PROVIDER_PATCH_FILE), 'utf8');
-} catch (error) {
-  fail(`cannot read ${PROVIDER_PATCH_FILE}: ${error.message}`);
-}
-const providerRows = providerPatchRows(providerPatch);
-if (providerRows.length === 0) {
-  problems.push(`${PROVIDER_PATCH_FILE} 里没有找到 insert 行`);
-}
-for (const row of providerRows) {
-  if (!row.disabled) {
-    problems.push(
-      `${PROVIDER_PATCH_FILE} 的 insert 行「${row.id}」缺少 disabled: false`
-      + '（缺了它，这行插出来是停用的：装完会落到 installed-disabled，点了安装还是不能用）',
-    );
   }
 }
 

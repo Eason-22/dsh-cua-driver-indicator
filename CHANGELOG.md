@@ -1,3 +1,5 @@
+中文 / English
+
 # 更新日志
 
 本文件记录 `dsh-cua-driver-indicator` 每个版本**真实发生过的改动**。
@@ -12,6 +14,81 @@
 > - 0.4.0 的日期来自 npm 的发布记录；0.6.4 / 0.6.5 的日期取自本仓库的提交时间
 >   （`5995c6b` / `cbe29bc`，均为 2026-10-27）。0.5.0 – 0.6.3 与它们在同一天内完成，
 >   因此也记为 2026-10-27。
+
+## [0.9.0] — 2026-12-13（未发布到 npm：等真机复验后再发）
+
+### 变更
+
+- **从 0.9.0 起只支持 DSH >= 0.3.0-rc.1。** 插件只跟一条通道：官方内置的
+  「自动电脑操作」通道（`@deepseek-ai/dsh-cua` 的 `cua` 工具与 `cua_run_code` 程序工具）。
+  更老的宿主上插件什么也不做。`package.json` 的 `engines.dsh` 写明这条下限。
+- **横幅改由官方通道的事件驱动。** 插件订阅 `cua/operation-submit`（必要时也看
+  `cua/operation-prepare`），把操作报出的 `method` 翻成动作词；操作的 promise settle 时
+  动作词回到通用词。横幅不再靠工具名前缀猜「是哪个官方工具在跑」。
+- **动作词跟随宿主语言。** 先问宿主自己的 locale 服务；宿主没有时，浏览器半边读出它看得到的
+  语言（`ctx.locale.getSnapshot().active`）并通过插件自己的路由报过来。内置八种语言
+  （`zh`/`en`/`ja`/`de`/`es`/`fr`/`pt`/`ru`），某个语言缺某个词条时回落英文。
+  `indicatorText` 与 `goalTemplate` 留空即表示「用宿主语言」。
+- **目标门槛对准 `cua_run_code` 与 `cua`。** 没声明目标就动桌面的调用被退回一次，
+  退回的错误告诉模型先调 `computer_control_goal`；同一回合里的重试放行，按回合计数。
+- **物理 Esc 变成宿主自己的停止。** 助手按下 Esc 时调用
+  `agent.cancel({ kind: 'user' }, { keepInbox: true })` —— 和界面上的停止按钮一样，
+  整个回合停下。
+
+### 删除
+
+- **旧的 Cua Driver 通道**：`cua_driver_native__*` 工具与那张 56 个工具的动作表
+  （`lib/goal.mjs` 里的 `ACTION_WORDS` 与 `lib/series.mjs` 里的 `NATIVE_TOOL`）。
+- **屏幕边缘的光环与指针光晕**：文字条与键盘钩子保留，`scripts/windows-takeover.cs`
+  里的 `PointerFrame` 与边框渐变绘制一并去掉（见 `THIRD_PARTY.md`）。
+- **四个桌面精度工具**：`cua_snap_click`、`cua_snap_click_named`、`cua_snap_sequence`、
+  `cua_snap_wait_for`，连同 `lib/snap-click.mjs`、`scripts/windows-snap-click.*` 与
+  `scripts/manual-snap-click-*`。
+- **安装检测与一键安装**：检测官方通道是否缺失的弹窗、provider HTTP 路由、
+  版本对齐与 `lib/provider.mjs`。
+- **`provider-bundle/`**：它装的是宿主现在自己就有的通道，因此这个包没有了。
+- **自检**：每分钟检查一次「有没有看到官方工具调用」的自检与它的日志行没有了 ——
+  横幅现在由宿主自己的事件驱动，工具改名不会再让它失灵。
+
+### 新增
+
+- `lib/channel.mjs`：可见层的状态机（桌面租约、动作词、横幅句子、目标门槛、Esc）。
+- `lib/i18n.mjs`：八种语言的字典与横幅拼装。
+- `tests/i18n.test.mjs`、`tests/channel.test.mjs`：语言与状态机的单元测试。
+
+### English
+
+- **From 0.9.0 the plugin supports DSH >= 0.3.0-rc.1 only.** It follows one channel: the
+  official computer use channel (`cua` and the `cua_run_code` program tool). On an older
+  host the plugin does nothing; `engines.dsh` states the floor.
+- **The banner is driven by the official channel's events.** It subscribes to
+  `cua/operation-submit` (and `cua/operation-prepare` when needed), turns the reported
+  `method` into an action word, and falls back to the generic word when the operation
+  settles. It no longer guesses from tool-name prefixes.
+- **Action words follow the host language.** The host's own locale service is asked first;
+  when it has none, the browser half reports `ctx.locale.getSnapshot().active` through the
+  plugin's route. Eight languages are built in (`zh`/`en`/`ja`/`de`/`es`/`fr`/`pt`/`ru`),
+  and a missing word falls back to English. An empty `indicatorText`/`goalTemplate` means
+  "use the host language".
+- **The goal gate covers `cua_run_code` and `cua`.** A desktop call without a declared goal
+  is bounced once with an error that tells the model to call `computer_control_goal`; a
+  retry in the same turn is let through, counted per turn.
+- **Physical Escape becomes the host's own stop.** Pressing it calls
+  `agent.cancel({ kind: 'user' }, { keepInbox: true })`, the same as the Stop button.
+
+Removed:
+
+- the legacy Cua Driver channel (`cua_driver_native__*`) and its 56-tool action table;
+- the screen-edge glow and pointer halo (the banner and the keyboard hook stay);
+- the four `cua_snap_*` precision tools and their scripts;
+- the install check, one-click install, version alignment and `provider-bundle/`;
+- the self-check.
+
+Added:
+
+- `lib/channel.mjs` (lease, action word, banner sentence, goal gate, Escape);
+- `lib/i18n.mjs` (eight languages and the banner assembly);
+- `tests/i18n.test.mjs` and `tests/channel.test.mjs`.
 
 ## [0.8.0] — 2026-11-06（预览版）
 

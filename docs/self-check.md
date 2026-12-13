@@ -1,190 +1,83 @@
-# 发版自检清单
+# 发版自检清单（0.9.0）
 
-> 这份清单是**给任何人照着跑**的：每次发版前跑一遍，每条都有可复制的命令和期望结果。
-> 清单只覆盖本仓库能自己证明的事；收录方（awesome 列表、插件目录）另有自己的门槛，
-> 那部分由提交方自己核对。
->
-> 当前仓库版本：**0.8.0**（下面的命令在仓库根目录执行）。
+发版前逐项打勾。每一项都写明**怎么算过**——凭读数，不凭印象。
 
-## 0. 环境
+## 一、代码与版本
 
-| 项 | 要求 |
-| --- | --- |
-| Node | **>= 22**（`package.json` 的 `engines.node`） |
-| 平台 | 打包与发版在 **Windows** 上做（`"os": ["win32"]`）；**测试在任何平台都能跑** |
+- [ ] `package.json` 的 `version` 是 **0.9.0**，且 `engines.dsh` 是 `>=0.3.0-rc.1`。
+- [ ] `README.md` 顶部第一个版本块是 **0.9.0**（`tests/goal.test.mjs` 会断言 README 与
+      `package.json` 一致）。
+- [ ] `CHANGELOG.md` 有 0.9.0 的条目，写的是**真实发生过的改动**（含删除清单）。
+- [ ] `README.md` 与 `README.zh.md` 都说清了「从 0.9.0 起只支持 DSH >= 0.3.0-rc.1」。
+- [ ] `README.md` 与 `README.zh.md` 都说清了**语言从哪来**（宿主 locale 服务 → 浏览器半边
+      报来的语言 → 英文回落）。
 
-## 1. 仓库名 / 包名合规
-
-包名与仓库名必须一致，且匹配 `^[a-z0-9]+(-[a-z0-9]+)*$`：
+## 二、自动化
 
 ```powershell
-node -e "const p=require('./package.json');console.log(p.name)"
+node --test tests/          # 必须 0 fail
+node scripts/check-package.mjs   # 必须 ok
 ```
 
-期望：`dsh-cua-driver-indicator`（与 GitHub 仓库名 `dsh-cua-driver-indicator` 一致）。
+- [ ] `node --test tests/` 全绿。
+- [ ] `node scripts/check-package.mjs` 打印 `ok`，产物清单里**没有**已删通道的任何文件。
+- [ ] 产物清单里有：`lib/index.js`、`lib/channel.mjs`、`lib/goal.mjs`、`lib/i18n.mjs`、
+      `client.js`、`scripts/windows-takeover.cs`、`scripts/windows-takeover.ps1`、
+      `cordis.patch.yml`、`LICENSE`、`README.md`、`README.zh.md`。
 
-## 2. `package.json` 必填项
+## 三、删除彻底性
+
+全仓搜旧通道的记号，**必须是 0 命中**（`CHANGELOG.md` 里的历史记录除外）。记号本身写在
+`CHANGELOG.md` 的 0.9.0 条目里；下面这条命令用字符组拼出它们，免得这份清单自己命中：
 
 ```powershell
-node -e "const p=require('./package.json');console.log(JSON.stringify({version:p.version,license:p.license,os:p.os,private:p.private??false,patch:p.dsh?.bundle?.patch,files:p.files},null,2))"
+git grep -n -e 'cua_driver[_]native__' -e 'cua[_]snap_' -- lib scripts tests docs README.md README.zh.md README.en.md
 ```
 
-逐项核对：
+- [ ] 上面这条命令**没有输出**。
+- [ ] `provider-bundle/`、`lib/provider.mjs`、`lib/snap-click.mjs`、`lib/series.mjs`、
+      `scripts/windows-snap-click.*`、`locale/` 都不在了。
+- [ ] `scripts/windows-takeover.cs` 里搜不到 `PointerFrame`（指针光环）与画边框的循环
+      （屏幕边缘光环）。
 
-| 项 | 期望 |
-| --- | --- |
-| `dsh.bundle.patch` | `./cordis.patch.yml`，**非空且文件真实存在**（`node -e "require('fs').accessSync('cordis.patch.yml')"`） |
-| `license` | `MIT`，且仓库根目录有 `LICENSE` 文件 |
-| `os` | `["win32"]` |
-| `private` | **未设置**（设了 npm 会拒绝发布） |
-| `version` | 语义化版本，且**与 `README.md` 顶部第一个版本标题一致**（这一条由测试断言，见第 4 节） |
-| `files` | 显式列出要发出去的内容：`lib/`、`client.js`、`scripts/`、`docs/`、`cordis.patch.yml`、`README.md`、`README.zh.md`、`THIRD_PARTY.md`、`LICENSE`、`LICENSE-THIRD-PARTY`。**`provider-bundle/` 不在里面**（它独立发布） |
-| `dsh.client` | `platform: web`，`exports` 里有 `"./client": "./client.js"` |
-| 依赖 | **不得**依赖 `@deepseek-ai/dsh-computer-use` 或 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`（那两行属于 provider bundle） |
+## 四、真机（Windows，DSH >= 0.3.0-rc.1）
 
-## 2b. 官方电脑控制插件这条依赖
+**这一节的每一项都要在真机上点过一遍**，单元测试代替不了。
 
-本插件给 **DSH 官方的电脑控制通道**（`cua_driver_native__*`）画接管提示条，所以那条通道
-是它的前置依赖。发版前逐条核对：
+- [ ] **插件日志出现 `mounted (idleMs=..., stopOnEscape=..., locale=...)`。**
+      这是整套验收的第一道闸：`apply()` 全程走完的最后一行就是它，入口一抛错这行
+      **永远不会出现**。看不到这行，下面每一项都不用验了，先看日志里的报错。
+- [ ] 插件装进 profile 并重启后，日志里没有 `indicator helper startup timed out`。
+- [ ] 让官方通道做一次操作（例如点一下屏幕）：横幅出现，**动作词与操作对得上**。
+- [ ] 换语言：这个宿主没有 locale 服务，所以改**浏览器**语言（或宿主以后补上的语言服务），
+      横幅的首段、动作词与停止提示跟着变；切回中文再验一次。
+- [ ] 不声明目标就调 `cua_run_code`：调用被**退回一次**，错误里写着先调
+      `computer_control_goal`；声明后重试通过。
+- [ ] 按**物理 Esc**：这一回合真的停下（和界面上的停止按钮效果一样）。
+- [ ] 横幅四个段都对：首段、会话、动作、目标。
 
-| 项 | 期望 |
-| --- | --- |
-| 平台 | **Windows only**。macOS / Linux / WSL 托管实例**不支持**，本仓库也**不在那些平台上实测**（`docs/self-check.md` 与两份 README —— [README.md](../README.md) 英文、[README.zh.md](../README.zh.md) 中文 —— 都写明这一点） |
-| 安装包 | 独立发布的 `dsh-cua-driver-indicator-provider`（源码在 `provider-bundle/`）。**不随本插件发布** |
-| 引用方式 | 只按「**包名 + 版本范围**」引用（默认 `dsh-cua-driver-indicator-provider@>=1`），范围在配置里 |
-| 版本号 | **源码里不得出现任何官方包的精确版本号**（`@deepseek-ai/dsh-computer-use@x.y.z` 这类字面量）；provider bundle 对两个官方包的依赖写**发布通道** |
-| 卸载 | **卸载本插件不会移除已装的官方两行** —— 那两行属于 provider bundle |
-| 五态 | `available` / `missing` / `installed-disabled` / `installed-inactive` / `unknown` 五种文案与按钮都不同；`installed-inactive` 要展示「已装官方包版本」与「宿主版本」两个真实读数（读不到写 `unknown`） |
-| 重启 | 只有**检测到 dsh-autorestart** 且**用户点了按钮**才调 `/__dsh_autorestart/park`；失败如实报 `autorestart-call-failed` |
+> 真机的读数与**没验到的部分**写进 `docs/measurements/` 下的新记录里；没验的必须写清楚，
+> 不许用「应该没问题」带过。
 
-## 3. README 必含安装命令
+### 已知限制：入口没有自动化测覆盖
 
-```powershell
-Select-String -Path README.md -Pattern "dsh plugin --profile <profile> add dsh-cua-driver-indicator"
-```
+`lib/index.js` 是接线层，需要真宿主（`tools` / `logger` / `webServer` / `inject`）才能跑，
+所以**没有任何单元测试执行过 `apply()` 本身** —— 它是否抛错、`mounted` 那行是否打出来，
+只能靠上面第一条真机判据守。纯逻辑（动作词、横幅拼装、语言链取值、门槛判定、Esc 的取消
+调用）都已经在 `lib/i18n.mjs` / `lib/channel.mjs` / `lib/goal.mjs` 里，并由
+`tests/` 的三份文件覆盖；没被覆盖的正是「把这些逻辑接到宿主服务上」的那几十行胶水。
 
-期望：命中。英文版 [README.md](../README.md)（默认，GitHub 与 npm 显示的就是它）与中文版
-[README.zh.md](../README.zh.md) 里都应有同一条命令。
+## 五、动手之前
 
-## 4. 语法与测试
+- [ ] **没有改用户的 profile 配置**（`~/.dsh/profiles/*`）。要验就装进一个自己的 profile，
+      不要改用户正在用的那份。
+- [ ] 被删的文件是**先挪进隔离区**再消失的（能按原路径还原），不是直接删的。
+- [ ] 改动跑过 CodeKG：`codekg_workflow(action="start")` → 改 → 同一个 `run_id` 的
+      `action="finish"`，结论是 `ok`。
 
-```powershell
-node --check lib/index.js
-node --check lib/goal.mjs
-node --check lib/series.mjs
-node --check lib/provider.mjs
-node --test tests/goal.test.mjs
-node --test tests/series.test.mjs
-node --test tests/provider.test.mjs
-```
+## 六、发布
 
-期望：七条命令全部 `exit 0`，三套用例**全绿**（一条都不能红）。
-不需要 `npm install`：插件没有运行时依赖，测试只 import 纯逻辑模块。
-
-## 5. 打包产物
-
-```powershell
-node scripts/check-package.mjs
-npm pack --dry-run --json
-```
-
-期望：
-
-- 脚本 `exit 0`，并打印产物清单与总体积；
-- 产物里**没有** `node_modules/`、**没有** `*.tgz`、**没有** `*.bak-*`；
-- 产物里**没有** `provider-bundle/`（它独立发布，见第 2b 节）；
-- 本插件的 `package.json` **不依赖**任何官方电脑控制包；
-- 源码里**没有**官方包的精确版本号；
-- 产物里**必须有** `lib/goal.mjs`、`lib/index.js`、`lib/provider.mjs`、`lib/series.mjs`、
-  `client.js`、`cordis.patch.yml`、`LICENSE`、`README.md`、`README.zh.md`。
-
-确认无误后再 `npm pack` 真正打包。
-
-## 6. 提交数门槛
-
-收录方会卡仓库的提交数与仓库年龄：
-
-```powershell
-git rev-list --count HEAD
-```
-
-期望：**>= 10**（本仓库当前 **10**）。仓库还需要**创建满 1 天** —— 这一条只能自己核对。
-
-## 7. 描述真实性自查
-
-目录方会**逐字核对**描述与代码是否对得上，对不上直接打回。逐句确认 `package.json` 的
-`description` 与 README 里的说法：
-
-| 描述里的说法 | 代码里的对应物 |
-| --- | --- |
-| screen-edge banner | 画面层的顶部横幅（`scripts/windows-takeover.*`） |
-| pointer halo | 指针光环（`cursorIndicatorEnabled`） |
-| session | 横幅第二段：宿主 `sessionTitle` 服务读到的会话标题 |
-| goal | 横幅第四段：`computer_control_goal` 工具 + 用户指令摘要 |
-| Esc | 物理 Esc 中断在途调用并封禁本回合剩余调用（`allowInjectedStop`） |
-| Windows only | `"os": ["win32"]`，画面层是 WinForms |
-
-## 8. 平台限制的表述
-
-描述里凡是提"能用"的地方，都要和真实限制对得上：
-
-- 画面层是 **Windows only**；
-- **浏览器打开的 web 界面指向 Windows 宿主时可用**（`dsh web` 在 Windows 上跑）；
-- **WSL 里的实例控制不到 Windows 桌面，也画不出横幅**（它的宿主是 Linux）。
-- **官方电脑控制通道那条依赖同样是 Windows only**：官方通道的原生实现是 Windows 上的
-  Cua Driver。**macOS / Linux / WSL 托管实例不支持这条依赖，本仓库也不在那些平台上实测**
-  （第 2b 节）。在非 Windows 平台上，插件照常加载，只在日志里留一条 Windows-only 的说明。
-
-## 9. 干净环境安装实测
-
-```powershell
-npm view dsh-cua-driver-indicator versions --prefer-online
-```
-
-在一个全新目录里装：
-
-```powershell
-npm install dsh-cua-driver-indicator@<version> --prefer-online
-```
-
-核对安装产物：版本号对、`os` 是 `win32`、`LICENSE` 在、`cordis.patch.yml` 在、`scripts/`
-两个文件在、`node --check lib/index.js` → `exit 0`。
-
-> 注：测试文件**不进 npm 包**（`files` 不含 `tests/`），测试在仓库里。
-> 发布后本机 npm 可能因元数据缓存报 `ETARGET`，加 `--prefer-online` 即可恢复。
-
-## 10. 装进 profile 实机验收
-
-```powershell
-dsh plugin --profile <profile> add dsh-cua-driver-indicator@<version>
-```
-
-**重启 DSH**（插件与配置在启动时加载），然后逐条确认：
-
-- [ ] 横幅出现，四段文字分别是：首段、会话身份、正在做什么、目标；
-- [ ] 会话没有声明目标时，第一次桌面调用被**退回一次**，模型调用 `computer_control_goal`
-      声明后重试同一个调用就放行；
-- [ ] 同一轮里不声明就重试**不会被卡死**（放行 + 日志一条 warn）；
-- [ ] 按**物理 Esc** 能停住本回合的在途调用，并挡下本回合后续调用；
-- [ ] 非 Windows 平台只留一条日志（`takeover indicator is Windows-only; disabled on linux`），
-      不报错、不崩溃。
-- [ ] **官方电脑控制通道那条依赖**（第 2b 节）：网页打开时
-      - 官方通道**在** → **什么弹窗都不出现**；
-      - 官方通道**不在** → 居中弹窗出现，标题是「本插件需要官方的「电脑控制」插件才能工作」，
-        有「安装官方电脑控制插件」与「暂不安装」两个按钮，并写明「它不在，本插件就完全用不了」；
-      - 点「安装官方电脑控制插件」→ 真的装了（看 profile 里多出来的 provider bundle 与两行官方插件），
-        弹窗转成「需要重启」；**装完必须重读宿主清单确认那两行存在且启用**；
-      - 点「暂不安装」→ 左下角留一行「已跳过。本插件当前不可用，下次启动会再提醒一次。」；
-      - 重启之后官方工具（`cua_driver_native__*`）**真的出现**，横幅随之工作；
-      - 装了但工具没出现 → 弹窗写「已安装但没生效」，并给出「已装官方包版本」与
-        「宿主版本」两个真实读数。
-
-## 11. 发布
-
-```powershell
-npm publish
-```
-
-> **发布是不可逆的对外动作**：发之前必须拿到确认。
-> 发完核对 `npm view dsh-cua-driver-indicator versions --prefer-online` 里出现了新版本，
-> 并把这一版写进 `CHANGELOG.md`、打 `v<version>` tag。
+- [ ] 版本号、CHANGELOG、README 三处一致。
+- [ ] `npm pack --dry-run --json` 的清单看过一遍。
+- [ ] **发布是不可逆的对外动作**：`npm publish` 之前拿到用户明确点头。
+- [ ] 发完打 `v<version>` tag，并把这一版写进 `CHANGELOG.md`。
